@@ -1273,50 +1273,39 @@ function publicLevelText(d){
   }).map(function(x){ return documentLabel(x); });
   return allowed.length ? allowed.join(' • ') : (d.level||'-');
 }
+function publicDisplayName(name){
+  var parts=String(name||'').trim().split(/\s+/).filter(Boolean);
+  if(!parts.length) return '';
+  var initial=Array.from(parts[0])[0].toLocaleUpperCase('tr-TR')+'.';
+  if(parts.length===1) return initial;
+  var surname=parts[parts.length-1].toLocaleLowerCase('tr-TR');
+  return initial+Array.from(surname)[0].toLocaleUpperCase('tr-TR')+surname.slice(1);
+}
 function buildPublicDiplomaRecord(record){
   return {
     registerNo:record.registerNo||'',
-    studentName:record.studentName||'',
+    studentName:publicDisplayName(record.studentName),
     joinDate:record.joinDate||'',
     exitDate:record.exitDate||'',
     status:record.status||'faal',
-    country:record.country||'',
-    city:record.city||'',
-    district:record.district||'',
-    level:(function(){
-      var seen={};
-      return recordDocuments(record).map(function(x){return documentLabel(x);}).filter(function(label){
-        var key=String(label||'').toLocaleLowerCase('tr-TR');
-        if(!key || seen[key]) return false;
-        seen[key]=true;
-        return true;
-      }).join(' • ');
-    })() || normalizeLevelText(publicLevelText(record)),
-    webPortrait:record.webPortraitUrl||record.webPortrait||'',
-    photo:''
+    level:[...new Set(recordDocuments(record).filter(function(doc){return doc.level;}).map(documentLabel))].join(' • ') || normalizeLevelText(record.level),
+    webPortrait:record.webPortraitUrl||record.webPortrait||''
   };
 }
 function buildDownloadPackage(record){
+  var allowed=getDownloadPermissions(record).documents;
   return {
     registerNo:record.registerNo||'',
     studentName:record.studentName||'',
     joinDate:record.joinDate||'',
-    exitDate:record.exitDate||'',
-    examDate:record.examDate||'',
-    examLocation:record.examLocation||'',
     instructorName:record.instructorName||'',
-    country:record.country||'',
-    city:record.city||'',
-    district:record.district||'',
-    level:record.level||'',
-    documents:recordDocuments(record).map(function(doc){return Object.assign({},doc);}),
-    status:record.status||'faal',
-    publicInstructor:record.publicInstructor===true,
-    publicRole:record.publicRole||'',
-    publicRoles:Array.isArray(record.publicRoles)?record.publicRoles.slice():[],
     webPortrait:record.webPortraitUrl||record.webPortrait||'',
-    webPortraitUrl:record.webPortraitUrl||'',
-    downloadPermissions:getDownloadPermissions(record)
+    diplomaDownload:true,
+    documents:recordDocuments(record).filter(function(doc,index){
+      return allowed.indexOf(index)>=0 && doc.level && documentDefaultAction(doc)==='diploma-en';
+    }).map(function(doc){
+      return {level:doc.level,examDate:doc.examDate||'',instructorName:doc.instructorName||''};
+    })
   };
 }
 var REGISTRY_INFO_SECTIONS=['Instructor','Asistan','Teşekkür Belgesi','Close Protection','Practitioner','Graduate','Expert','Junior','Kids','Representative','Güvenlik','Katılım Belgesi','Seminer'];
@@ -1354,22 +1343,34 @@ function getDownloadPermissions(record){
     documents:Array.isArray(p.documents)?p.documents.map(function(x){return Number(x);}).filter(function(x){return !isNaN(x);}):[]
   };
 }
-function syncStudentAccess(record){
-  if(!record || !record.registerNo) return Promise.resolve();
+async function syncStudentAccess(record,pin){
+  if(!record || !record.registerNo) return;
   var reg=encodeURIComponent(record.registerNo);
   var publicRecord=buildPublicDiplomaRecord(record);
   publicRecord.onlineEducation=getDownloadPermissions(record).onlineEducation===true;
-  var writes=[
-    adminFetch('/publicDiplomaData/'+reg+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(publicRecord)}),
-    adminFetch('/downloadPackages/'+reg+'.json',{method:'DELETE'}),
-    registerAccessAdminFetch('/v1/admin/delete',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({registerNo:record.registerNo})})
-  ];
+  var packageRecord=buildDownloadPackage(record);
+  var headers={'Content-Type':'application/json'};
+  if(packageRecord.documents.length){
+    var result=await registerAccessAdminFetch('/v1/admin/sync',{
+      method:'POST',headers:headers,
+      body:JSON.stringify({registerNo:record.registerNo,pin:pin||'',record:packageRecord})
+    });
+    publicRecord.diplomaDownload=(await result.json()).configured===true;
+  }else{
+    await registerAccessAdminFetch('/v1/admin/delete',{
+      method:'DELETE',headers:headers,body:JSON.stringify({registerNo:record.registerNo})
+    });
+    publicRecord.diplomaDownload=false;
+  }
+  var changes={};
+  changes['publicDiplomaData/'+record.registerNo]=publicRecord;
+  changes['downloadPackages/'+record.registerNo]=null;
   (Array.isArray(record.previousRegisterNos)?record.previousRegisterNos:[]).forEach(function(alias){
     if(/^KM[0-9]{6,12}$/.test(alias) && alias!==record.registerNo){
-      writes.push(adminFetch('/publicDiplomaData/'+encodeURIComponent(alias)+'.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(publicRecord)}));
+      changes['publicDiplomaData/'+alias]=publicRecord;
     }
   });
-  return Promise.all(writes);
+  await adminFetch('/.json',{method:'PATCH',headers:headers,body:JSON.stringify(changes)});
 }
 function renderSearchResult(d){
   var resultDiv=document.getElementById('searchResult');
@@ -2777,8 +2778,50 @@ function renderSelectedAdminActions(i){
   toggle(auth,'Faal Öğrenci',!isInactiveStatus(d.status),function(v,input){setStudentActiveAccess(i,v,input);});
   toggle(auth,'Web Eğitmen / Temsilci Profili',d.publicInstructor===true,function(v,input){setPublicInstructorAccess(i,v,input);});
   recordDocuments(d).forEach(function(doc,di){
-    toggle(auth,'Belge: '+documentMenuLabel(doc),perms.documents.indexOf(di)>=0,function(v){setDownloadPermission(i,'document',di,v);});
+    if(documentDefaultAction(doc)==='diploma-en'){
+      toggle(auth,'Üye indirebilir: '+documentMenuLabel(doc),perms.documents.indexOf(di)>=0,function(v){setDownloadPermission(i,'document',di,v);});
+    }
   });
+  var pinForm=document.createElement('form');
+  var pinLabel=document.createElement('label'),pin=document.createElement('input');
+  pinLabel.textContent='Diploma indirme PIN’i';
+  pin.type='password';pin.inputMode='numeric';pin.pattern='[0-9]{5}';pin.maxLength=5;pin.required=true;
+  pinLabel.appendChild(pin);
+  var pinButton=document.createElement('button');
+  pinButton.className='btn btn-secondary btn-small';pinButton.textContent='PIN Kaydet';
+  var pinStatus=document.createElement('p');pinStatus.setAttribute('role','status');
+  pinForm.append(pinLabel,pinButton,pinStatus);
+  pinForm.onsubmit=async function(event){
+    event.preventDefault();
+    if(!buildDownloadPackage(d).documents.length){
+      pinStatus.textContent='Önce en az bir diploma için üye indirme yetkisini açın.';return;
+    }
+    pinButton.disabled=true;
+    try{
+      await syncStudentAccess(d,pin.value);
+      pinStatus.textContent='PIN kaydedildi.';
+    }catch(error){
+      pinStatus.textContent='PIN kaydedilemedi.';
+    }finally{
+      pin.value='';pinButton.disabled=false;
+    }
+  };
+  auth.appendChild(pinForm);
+  var publish=document.createElement('button');
+  publish.type='button';publish.className='btn btn-secondary btn-small';
+  publish.textContent='Sorgu Bilgisini Güncelle';
+  publish.onclick=async function(){
+    publish.disabled=true;
+    try{
+      await syncStudentAccess(d);
+      pinStatus.textContent='Sorgu bilgisi güncellendi.';
+    }catch(error){
+      pinStatus.textContent='Sorgu bilgisi güncellenemedi.';
+    }finally{
+      publish.disabled=false;
+    }
+  };
+  auth.appendChild(publish);
   var documentSelect=document.createElement('select');
   documentSelect.className='pdf-output-select';
   documentSelect.id='admin-document-action-'+i;
