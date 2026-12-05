@@ -1750,15 +1750,18 @@ function downloadRegistryInfoPDF(record){
 
     var perms=getDownloadPermissions(d);
     var registryLevels=[];
-    function addApprovedLevels(value){
+    // The admin PDF uses the saved record when no document groups have been selected.
+    var hasSelectedSections=perms.registrySections.length>0;
+    function addRecordLevels(value){
       normalizeLevelText(value).split(/\s*•\s*/).forEach(function(level){
         var section=registryInfoSectionForLevel(level);
-        if(!section || section==='Instructor' || perms.registrySections.indexOf(section)<0) return;
+        if(!section || section==='Instructor') return;
+        if(hasSelectedSections && perms.registrySections.indexOf(section)<0) return;
         if(registryLevels.indexOf(level)===-1) registryLevels.push(level);
       });
     }
-    recordDocuments(d).forEach(function(document){addApprovedLevels(document.level);});
-    if(!registryLevels.length) addApprovedLevels(d.level);
+    recordDocuments(d).forEach(function(document){addRecordLevels(document.level);});
+    if(!registryLevels.length) addRecordLevels(d.level);
     // Practitioner / Graduate / Expert için sağdaki Kayıt Bilgisi menüsünde seçilen derece kesin kaynaktır.
     ['Practitioner','Graduate','Expert'].forEach(function(section){
       if(perms.registrySections.indexOf(section)<0) return;
