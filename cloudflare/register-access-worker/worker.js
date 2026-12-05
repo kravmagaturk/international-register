@@ -130,16 +130,21 @@ async function handleAdminSync(request, env, origin) {
   const registerNo = normalizeRegisterNo(body.registerNo);
   const pin = String(body.pin || "").trim();
   const record = body.record;
-  if (!registerNo || !/^\d{5}$/.test(pin) || !record || typeof record !== "object") {
+  if (!registerNo || (pin && !/^\d{5}$/.test(pin)) || !record || typeof record !== "object" || Array.isArray(record)) {
     return json({ ok: false, error: "Invalid student package." }, 400, origin);
   }
   const safeRecord = { ...record, registerNo };
   delete safeRecord.accessPin;
   delete safeRecord._firebaseKey;
-  const salt = randomHex(16);
-  const pinHash = await sha256Hex(salt + ":" + pin);
-  await env.PACKAGES.put("pkg:" + registerNo, JSON.stringify({ salt, pinHash, record: safeRecord, updatedAt: Date.now() }));
-  return json({ ok: true, registerNo }, 200, origin);
+  const key = "pkg:" + registerNo;
+  const previous = pin ? null : await env.PACKAGES.get(key, "json");
+  if (!pin && !(previous && previous.salt && previous.pinHash)) {
+    return json({ ok: true, registerNo, configured: false }, 200, origin);
+  }
+  const salt = pin ? randomHex(16) : previous.salt;
+  const pinHash = pin ? await sha256Hex(salt + ":" + pin) : previous.pinHash;
+  await env.PACKAGES.put(key, JSON.stringify({ salt, pinHash, record: safeRecord, updatedAt: Date.now() }));
+  return json({ ok: true, registerNo, configured: true }, 200, origin);
 }
 
 async function handleAdminDelete(request, env, origin) {
