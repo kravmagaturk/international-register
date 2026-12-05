@@ -1262,29 +1262,96 @@ function syncStudentAccess(record){
     registerAccessAdminFetch('/v1/admin/delete',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({registerNo:record.registerNo})})
   ]);
 }
+function publicDisplayName(name){
+  var parts=String(name||'').trim().split(/\s+/).filter(Boolean);
+  if(!parts.length) return '';
+  var initial=Array.from(parts[0])[0].toLocaleUpperCase('tr-TR')+'.';
+  if(parts.length===1) return initial;
+  var surname=parts[parts.length-1].toLocaleLowerCase('tr-TR');
+  return initial+Array.from(surname)[0].toLocaleUpperCase('tr-TR')+surname.slice(1);
+}
 function renderSearchResult(d){
-  var resultDiv=document.getElementById('searchResult');
-  var statusText=isInactiveStatus(d.status)?'Faal Olmayan':'Faal';
-  var statusBadge=isInactiveStatus(d.status)
-    ? '<span class="badge-passive">Faal Olmayan</span>'
-    : '<span class="badge-active">Faal</span>';
-  var location=[d.country,d.city,d.district].filter(Boolean).join(' / ') || '-';
-  var duration=calculateTrainingDuration(d.joinDate);
-  var portrait=d.webPortrait || d.photo || '';
-  var portraitHtml=portrait
-    ? '<div style="text-align:center;margin:0 auto 14px;"><div class="photo-frame-large" style="margin:0 auto 8px;"><img src="'+portrait+'" alt="'+d.studentName+'"></div><strong>'+d.studentName+'</strong></div>'
-    : '';
-  resultDiv.innerHTML='<div class="result-card"><h3>Kayıt Bilgisi</h3>'+
-    portraitHtml+
-    '<div style="text-align:center;margin-bottom:14px;">'+statusBadge+'</div>'+
-    '<div class="result-item"><span class="result-label">Sicil No</span><strong style="color:#fff;font-size:20px;letter-spacing:.04em;">'+d.registerNo+'</strong></div>'+
-    '<div class="result-item"><span class="result-label">Ad Soyad</span><span>'+d.studentName+'</span></div>'+
-    '<div class="result-item"><span class="result-label">Lokasyon</span><span>'+location+'</span></div>'+
-    '<div class="result-item"><span class="result-label">Seviyesi</span><span>'+publicLevelText(d)+'</span></div>'+
-    (d.joinDate?'<div class="result-item"><span class="result-label">Akademiye Giriş Tarihi</span><span>'+d.joinDate+'</span></div>':'')+
-    (duration?'<div class="result-item"><span class="result-label">Eğitim Süresi</span><span>'+duration+'</span></div>':'')+
-    '<div class="result-item"><span class="result-label">Durum</span><span>'+statusText+'</span></div>'+
-    '</div>';
+  var out=document.getElementById('searchResult');
+  var card=document.createElement('div');
+  card.className='result-card';
+  var heading=document.createElement('h3');
+  heading.textContent='Kayıt Bilgisi';
+  card.appendChild(heading);
+  var name=publicDisplayName(d.studentName);
+  var portrait=d.webPortrait || d.photo;
+  if(portrait && /^(https:\/\/|data:image\/(?:jpeg|png|webp);base64,)/i.test(portrait)){
+    var frame=document.createElement('div');
+    frame.className='photo-frame-large';
+    var img=document.createElement('img');
+    img.src=portrait;
+    img.alt=name;
+    frame.appendChild(img);
+    card.appendChild(frame);
+  }
+  [['Sicil No',d.registerNo],['Ad Soyad',name],
+   ['Akademiye Giriş Tarihi',d.joinDate],['Akademiden Çıkış Tarihi',d.exitDate],
+   ['Seviye',publicLevelText(d)]].forEach(function(entry){
+    var row=document.createElement('div'),label=document.createElement('span'),value=document.createElement('span');
+    row.className='result-item';
+    label.className='result-label';
+    label.textContent=entry[0];value.textContent=entry[1]||'—';
+    row.append(label,value);card.appendChild(row);
+  });
+  if(d.diplomaDownload===true) addStudentDiplomaControls(card,d.registerNo);
+  out.replaceChildren(card);
+}
+function addStudentDiplomaControls(card,registerNo){
+  var form=document.createElement('form');
+  var label=document.createElement('label'),pin=document.createElement('input');
+  label.textContent='Diploma indirme PIN’i';
+  pin.type='password';pin.inputMode='numeric';pin.pattern='[0-9]{5}';pin.maxLength=5;pin.required=true;
+  label.appendChild(pin);
+  var unlock=document.createElement('button');
+  unlock.className='btn btn-pdf';unlock.textContent='Diplomaları Göster';
+  var message=document.createElement('p');
+  message.setAttribute('role','status');
+  form.append(label,unlock,message);card.appendChild(form);
+  form.onsubmit=async function(event){
+    event.preventDefault();
+    unlock.disabled=true;message.textContent='';
+    try{
+      var response=await fetch(REGISTER_ACCESS_API_URL+'/v1/unlock',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({registerNo:registerNo,pin:pin.value})
+      });
+      var payload=await response.json();
+      if(response.status===429) throw new Error('Çok fazla deneme yapıldı. Daha sonra tekrar deneyin.');
+      if(!response.ok || !payload.ok || !payload.record || payload.record.diplomaDownload!==true ||
+          payload.record.registerNo!==registerNo || !Array.isArray(payload.record.documents)){
+        throw new Error('PIN veya diploma indirme yetkisi doğrulanamadı.');
+      }
+      var record=payload.record;
+      var select=document.createElement('select');
+      select.setAttribute('aria-label','İndirilecek diploma');
+      record.documents.forEach(function(doc,index){
+        var option=document.createElement('option');
+        option.value=String(index);
+        option.textContent=documentMenuLabel(doc)+(doc.examDate?' • '+doc.examDate:'');
+        select.appendChild(option);
+      });
+      var download=document.createElement('button');
+      download.type='button';download.className='btn btn-pdf';download.textContent='Diploma PDF İndir';
+      download.disabled=!record.documents.length;
+      download.onclick=function(){downloadStudentDiploma(record,Number(select.value));};
+      form.replaceWith(select,download);
+    }catch(error){
+      message.textContent=error.message;
+    }finally{
+      pin.value='';unlock.disabled=false;
+    }
+  };
+}
+function downloadStudentDiploma(record,index){
+  var selected=record.documents[index];
+  if(!selected) return;
+  renderDiplomaPDF(Object.assign({},record,{
+    level:selected.level,examDate:selected.examDate||'',
+    instructorName:selected.instructorName||record.instructorName||''
+  }), 'tr');
 }
 function requestRecordDeletion(){
   var d=lastSearchedRecord;
@@ -1329,6 +1396,7 @@ function normalizePublicRecord(raw, registerNo){
   normalized.photo = d.photo || d.studentPhoto || d.photoData || d.image || '';
   normalized.webPortrait = d.webPortrait || d.webProfilePortrait || d.portrait || '';
   normalized.joinDate = d.joinDate || d.academyJoinDate || d.registerDate || '';
+  normalized.exitDate = d.exitDate || d.academyExitDate || '';
   normalized.status = d.status || 'faal';
 
   if(!Array.isArray(normalized.documents) || !normalized.documents.length){
@@ -1567,7 +1635,9 @@ function loadRegistry1948CircularLogo(){
   if(registry1948LogoPromise) return registry1948LogoPromise;
   // /register altında bağıl "logo.png" yolu doğru çalışmaz; burada ana sitenin özgün dosyasını kullan.
   // GitHub Pages'de ise depo içindeki birebir aynı 1948 logosu kullanılır.
-  // Yalnızca Sicil PDF'ye özel yüklenen logo; genel site logosu değişmez.\n  var badgeSource = 'https://kravmagaturk.github.io/international-register/sicil-logo-20261121.jpg';\n  registry1948LogoPromise = loadImageAsDataURL(badgeSource).then(function(source){
+  // Yalnızca Sicil PDF'ye özel yüklenen logo; genel site logosu değişmez.
+  var badgeSource = 'https://kravmagaturk.github.io/international-register/sicil-logo-20261121.jpg';
+  registry1948LogoPromise = loadImageAsDataURL(badgeSource).then(function(source){
     return new Promise(function(resolve,reject){
       var image=new Image();
       image.onload=function(){
@@ -1882,7 +1952,9 @@ function drawCertificateFrame(doc,W,H,logo){
 function downloadPDF(record, lang){
   if(!currentAdminUser) return;
   record=record||lastSearchedRecord; lang=lang||'tr'; if(!record)return;
-  var d=record;
+  return renderDiplomaPDF(record,lang);
+}
+function renderDiplomaPDF(d,lang){
   var templatePromise=loadTemplate('diplomaGeneral').catch(function(){return null;});
   var qrPromise=makeQrDataUrl(buildQrUrl(d.registerNo)).catch(function(){return null;});
   // Sicil PDF ile aynı onaylı portre verisini ve aynı 42:55 yerleşim oranını kullan.
