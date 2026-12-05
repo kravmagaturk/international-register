@@ -1269,7 +1269,8 @@ function publicDisplayName(name){
   if(!parts.length) return '';
   var initial=Array.from(parts[0])[0].toLocaleUpperCase('tr-TR')+'.';
   if(parts.length===1) return initial;
-  var surname=parts[parts.length-1].toLocaleLowerCase('tr-TR');
+  var surname=parts[parts.length-1];
+  surname=/^[A-Z]+$/.test(surname) ? surname.toLowerCase() : surname.toLocaleLowerCase('tr-TR');
   return initial+Array.from(surname)[0].toLocaleUpperCase('tr-TR')+surname.slice(1);
 }
 function renderSearchResult(d){
