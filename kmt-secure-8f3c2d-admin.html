@@ -1551,13 +1551,16 @@ function handleAdminDocumentPdfMenu(sel, index, docIndex){
   runPdfAction(value, recordForDocument(diplomaData[index], docIndex));
 }
 function applyAdminDocumentSelection(index){
-  var record=diplomaData[index],select=document.getElementById('admin-document-action-'+index);
-  if(!record||!select||!select.value){alert('Önce belge işlemini seçin.');return;}
-  if(select.value==='registry-info'){runPdfAction('registry-info',record);return;}
-  if(select.value==='latest-diploma'){
-    var i=latestDocumentIndex(record),doc=i<0?null:recordDocuments(record)[i];
-    if(!doc){alert('Önce belge veya seviye ekleyin.');return;}
-    runPdfAction(documentDefaultAction(doc),recordForDocument(record,i));
+  var record=diplomaData[index],action=document.getElementById('admin-document-action-'+index);
+  var selection=document.getElementById('admin-document-history-'+index);
+  var docIndex=selection && selection.value!=='' ? Number(selection.value) : -1;
+  var doc=recordDocuments(record)[docIndex];
+  if(!doc){alert('Önce belge veya seviye ekleyin.');return;}
+  var selectedRecord=recordForDocument(record,docIndex);
+  if(action.value==='registry-info'){
+    downloadRegistryInfoPDF(selectedRecord,doc);
+  }else if(action.value==='diploma'){
+    runPdfAction(documentDefaultAction(doc),selectedRecord);
   }
 }
 function setStudentPublicRole(index,role,enabled){
@@ -1721,7 +1724,7 @@ function loadRegistry1948CircularLogo(){
   return registry1948LogoPromise;
 }
 
-function downloadRegistryInfoPDF(record){
+function downloadRegistryInfoPDF(record,selectedDocument){
   if(!currentAdminUser) return;
   if(!record) return;
   if(!currentAdminUser){ alert('Sicil PDF yalnızca yönetici panelinden oluşturulabilir.'); return; }
@@ -1748,54 +1751,59 @@ function downloadRegistryInfoPDF(record){
     if(portrait){ try{ doc.addImage(portrait,'JPEG',14.0,72.0,42.0,55.0); }catch(e){} }
     if(qr){ try{ doc.addImage(qr,'PNG',18.0,132.0,34.0,34.0); }catch(e){} }
 
-    var perms=getDownloadPermissions(d);
     var registryLevels=[];
-    // The admin PDF uses the saved record when no document groups have been selected.
-    var hasSelectedSections=perms.registrySections.length>0;
-    function addRecordLevels(value){
-      normalizeLevelText(value).split(/\s*•\s*/).forEach(function(level){
-        var section=registryInfoSectionForLevel(level);
-        if(!section || section==='Instructor') return;
-        if(hasSelectedSections && perms.registrySections.indexOf(section)<0) return;
-        if(registryLevels.indexOf(level)===-1) registryLevels.push(level);
+    if(selectedDocument){
+      registryLevels=normalizeLevelText(selectedDocument.level).split(/\s*•\s*/).filter(Boolean);
+    }else{
+      var perms=getDownloadPermissions(d);
+      // The admin PDF uses the saved record when no document groups have been selected.
+      var hasSelectedSections=perms.registrySections.length>0;
+      function addRecordLevels(value){
+        normalizeLevelText(value).split(/\s*•\s*/).forEach(function(level){
+          var section=registryInfoSectionForLevel(level);
+          if(!section || section==='Instructor') return;
+          if(hasSelectedSections && perms.registrySections.indexOf(section)<0) return;
+          if(registryLevels.indexOf(level)===-1) registryLevels.push(level);
+        });
+      }
+      recordDocuments(d).forEach(function(document){addRecordLevels(document.level);});
+      if(!registryLevels.length) addRecordLevels(d.level);
+      // Practitioner / Graduate / Expert için sağdaki Kayıt Bilgisi menüsünde seçilen derece kesin kaynaktır.
+      ['Practitioner','Graduate','Expert'].forEach(function(section){
+        if(perms.registrySections.indexOf(section)<0) return;
+        var degree=perms.registryDegrees&&perms.registryDegrees[section];
+        if(!degree) return;
+        registryLevels=registryLevels.filter(function(level){
+          return registryInfoSectionForLevel(level)!==section;
+        });
+        registryLevels.push(section+' '+degree);
       });
-    }
-    recordDocuments(d).forEach(function(document){addRecordLevels(document.level);});
-    if(!registryLevels.length) addRecordLevels(d.level);
-    // Practitioner / Graduate / Expert için sağdaki Kayıt Bilgisi menüsünde seçilen derece kesin kaynaktır.
-    ['Practitioner','Graduate','Expert'].forEach(function(section){
-      if(perms.registrySections.indexOf(section)<0) return;
-      var degree=perms.registryDegrees&&perms.registryDegrees[section];
-      if(!degree) return;
-      registryLevels=registryLevels.filter(function(level){
-        return registryInfoSectionForLevel(level)!==section;
-      });
-      registryLevels.push(section+' '+degree);
-    });
-    // Instructor yalnız açık web rolü kaynağından eklenir; eski documents/level verisine bağlı değildir.
-    var explicitPublicRoles=Array.isArray(d.publicRoles)?d.publicRoles.slice():(d.publicRole?[d.publicRole]:[]);
-    if(perms.registrySections.indexOf('Instructor')>=0 && explicitPublicRoles.indexOf('Instructor')>=0){
-      registryLevels.unshift('Instructor');
+      // Instructor yalnız açık web rolü kaynağından eklenir; eski documents/level verisine bağlı değildir.
+      var explicitPublicRoles=Array.isArray(d.publicRoles)?d.publicRoles.slice():(d.publicRole?[d.publicRole]:[]);
+      if(perms.registrySections.indexOf('Instructor')>=0 && explicitPublicRoles.indexOf('Instructor')>=0){
+        registryLevels.unshift('Instructor');
+      }
     }
     // Diploma/Belge satırı ana belgeleri; Seviye satırı alt seviyeleri gösterir.
     var registryMainLevels=[], registrySubLevels=[];
     registryLevels.forEach(function(level){
-      var main=registryInfoSectionForLevel(level);
-      var sub=level.slice(main.length).trim();
+      var section=registryInfoSectionForLevel(level);
+      var main=section || level;
+      var sub=section ? level.slice(section.length).trim() : '';
       if(main && registryMainLevels.indexOf(main)===-1) registryMainLevels.push(main);
       if(sub && registrySubLevels.indexOf(sub)===-1) registrySubLevels.push(sub);
     });
     var registryDiploma=registryMainLevels.join(' • ') || '-';
     var registrySubLevel=registrySubLevels.join(' • ') || '-';
-    var activeDoc=latestDocument(d)||{examDate:d.examDate||'',examLocation:d.examLocation||''};
+    var activeDoc=selectedDocument || latestDocument(d) || d;
     // Yeni şablondaki çizgilerin merkezlerine hizalı veri koordinatları.
     fitRegistry(d.studentName,119.0,78.5,100,13.5,9.5);
     fitRegistry(d.registerNo,119.0,89.5,100,12.5,9);
     fitRegistry(registryDiploma,119.0,100.5,100,12.5,9);
     fitRegistry(registrySubLevel,119.0,111.0,100,11.5,9);
     fitRegistry(d.joinDate,119.0,122.0,100,11.5,9);
-    fitRegistry(activeDoc.examDate||d.examDate,119.0,133.0,100,11.5,9);
-    fitRegistry(activeDoc.examLocation||d.examLocation,119.0,144.0,100,11.5,8.5);
+    fitRegistry(selectedDocument ? activeDoc.examDate : activeDoc.examDate||d.examDate,119.0,133.0,100,11.5,9);
+    fitRegistry(selectedDocument ? activeDoc.examLocation : activeDoc.examLocation||d.examLocation,119.0,144.0,100,11.5,8.5);
     var inactiveForRegistry=isInactiveStatus(d.status);
     fitRegistry(inactiveForRegistry?'PASİF / INACTIVE':'AKTİF / ACTIVE',119.0,155.0,100,11.5,9,{color:inactiveForRegistry?'#b9141c':'#159447'});
     fitRegistry(d.instructorName||'-',119.0,166.0,100,11.5,8.5);
@@ -2235,8 +2243,8 @@ function recordForDocument(d, docIndex){
   if(!x) return d;
   return Object.assign({}, d, {
     level:x.level || d.level,
-    examDate:x.examDate || d.examDate,
-    examLocation:x.examLocation || d.examLocation,
+    examDate:x.examDate || '',
+    examLocation:x.examLocation || '',
     instructorName:x.instructorName || d.instructorName || '',
     _documentIndex:docIndex
   });
@@ -2380,8 +2388,8 @@ function editDiploma(index,docIndex){
   restoreRecordFormPosition();
   addingDocumentIndex=-1;
   editingIndex=index;
-  editingDocumentIndex=(typeof docIndex==='number'&&docIndex>=0)?docIndex:latestDocumentIndex(d);
-  var source=editingDocumentIndex>=0?recordForDocument(d,editingDocumentIndex):d;
+  editingDocumentIndex=Number.isInteger(docIndex) && docIndex>=0 ? docIndex : -1;
+  var source=recordForDocument(d,editingDocumentIndex>=0 ? editingDocumentIndex : latestDocumentIndex(d));
   document.getElementById('publicRolesFormGroup').classList.add('hidden');
   document.getElementById('studentName').readOnly=false;
   document.getElementById('form-title').textContent='Kaydı Düzenle — '+d.registerNo+(source.level?' • '+source.level:'');
@@ -2560,7 +2568,11 @@ function addDiploma(){
       if(oldDocs.some(function(x,k){return k!==docIndex&&x.level===levelText;})){
         alert('Bu sicilde aynı seviyeye ait başka bir belge zaten var.');saveBtn.disabled=false;saveBtn.textContent=t('btnUpdate');return;
       }
-      oldDocs[docIndex]=newDoc;
+      if(editingDocumentIndex<0 && oldDocs[docIndex].level!==levelText){
+        oldDocs.push(newDoc);
+      }else{
+        oldDocs[docIndex]=newDoc;
+      }
     }else{oldDocs=[newDoc];}
     var recentEditedDoc=oldDocs[latestDocumentIndex({documents:oldDocs})];
     record = Object.assign({},old,{
@@ -2770,22 +2782,42 @@ function renderSelectedAdminActions(i){
   var documentSelect=document.createElement('select');
   documentSelect.className='pdf-output-select';
   documentSelect.id='admin-document-action-'+i;
-  [{v:'',t:'Belge işlemi seçin'},{v:'registry-info',t:'Sicil bilgisi oluştur'},{v:'latest-diploma',t:'Diploma oluştur'}].forEach(function(o){
+  documentSelect.setAttribute('aria-label','PDF türü');
+  [{v:'registry-info',t:'Sicil PDF'},{v:'diploma',t:'Diploma / Belge PDF'}].forEach(function(o){
     var option=document.createElement('option');option.value=o.v;option.textContent=o.t;documentSelect.appendChild(option);
   });
   var actionRow=document.createElement('div');actionRow.className='kmt-doc-select-row';
   var apply=document.createElement('button');apply.type='button';apply.className='btn btn-pdf btn-small';apply.textContent='Uygula';
   apply.onclick=function(){applyAdminDocumentSelection(i);};
-  actionRow.append(documentSelect,apply);docsBox.appendChild(actionRow);
-  recordDocuments(d).forEach(function(doc,di){
+  var historySelect=document.createElement('select');
+  historySelect.className='pdf-output-select';
+  historySelect.id='admin-document-history-'+i;
+  historySelect.setAttribute('aria-label','Belge geçmişi');
+  var docs=recordDocuments(d), latest=latestDocumentIndex(d);
+  var history=docs.map(function(doc,index){return {doc:doc,index:index};});
+  history.sort(function(a,b){
+    return Number(b.index===latest)-Number(a.index===latest) ||
+      documentDateKey(b.doc)-documentDateKey(a.doc) || b.index-a.index;
+  });
+  history.forEach(function(entry){
+    var option=document.createElement('option');
+    option.value=String(entry.index);
+    option.textContent=documentMenuLabel(entry.doc)+(entry.doc.examDate?' • '+entry.doc.examDate:'')+(entry.index===latest?' • GÜNCEL':'');
+    historySelect.appendChild(option);
+  });
+  historySelect.disabled=!history.length;
+  documentSelect.disabled=apply.disabled=!history.length;
+  actionRow.append(historySelect,documentSelect,apply);docsBox.appendChild(actionRow);
+  history.forEach(function(entry){
+    var doc=entry.doc,di=entry.index;
     var row=document.createElement('div');row.className='kmt-document-row';
-    var desc=document.createElement('span');desc.textContent=documentMenuLabel(doc)+(doc.examDate?' • '+doc.examDate:'')+(di===latestDocumentIndex(d)?' • GÜNCEL':'');
+    var desc=document.createElement('span');desc.textContent=documentMenuLabel(doc)+(doc.examDate?' • '+doc.examDate:'')+(di===latest?' • GÜNCEL':'');
     var edit=document.createElement('button');edit.type='button';edit.className='btn btn-edit btn-small';edit.textContent='Düzenle';
     edit.onclick=function(){editDiploma(i,di);};
     row.append(desc,edit);docsBox.appendChild(row);
   });
   var docHint=document.createElement('p');docHint.className='kmt-panel-hint';
-  docHint.textContent='PDF güncel belgeyi kullanır; eski bir belgeyi değiştirmek için satırındaki Düzenle düğmesini seçin.';
+  docHint.textContent='Sicil veya diploma PDF’si için listeden belgeyi seçin. Yeni kazanılan seviyeyi geçmişe eklemek için Belge / Seviye Ekle düğmesini kullanın.';
   docsBox.appendChild(docHint);
   var card=document.createElement('button');card.type='button';card.className='btn btn-id btn-small';card.textContent='Kimlik ID / PDF';card.onclick=function(){openInstructorCard(i);};identity.appendChild(card);
   var pdfHint=document.createElement('p');pdfHint.className='kmt-panel-hint';pdfHint.textContent='Sicil PDF içerik ve seviye seçimleri:';auth.appendChild(pdfHint);
