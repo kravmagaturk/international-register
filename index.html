@@ -1263,7 +1263,9 @@ function syncStudentAccess(record){
   ]);
 }
 function publicDisplayName(name){
-  var parts=String(name||'').trim().split(/\s+/).filter(Boolean);
+  var text=String(name||'').trim();
+  if(/^\p{L}\./u.test(text)) return text;
+  var parts=text.split(/\s+/).filter(Boolean);
   if(!parts.length) return '';
   var initial=Array.from(parts[0])[0].toLocaleUpperCase('tr-TR')+'.';
   if(parts.length===1) return initial;
