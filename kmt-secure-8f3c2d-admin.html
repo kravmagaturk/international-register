@@ -1319,11 +1319,12 @@ function buildDownloadPackage(record){
     downloadPermissions:getDownloadPermissions(record)
   };
 }
-var REGISTRY_INFO_SECTIONS=['Instructor','Asistan','Teşekkür Belgesi','Close Protection','Practitioner','Graduate','Expert'];
+var REGISTRY_INFO_SECTIONS=['Instructor','Asistan','Teşekkür Belgesi','Close Protection','Practitioner','Graduate','Expert','Junior','Kids','Representative','Güvenlik','Katılım Belgesi','Seminer'];
 function registryInfoSectionForLevel(level){
   var s=String(level||'').trim();
   for(var i=0;i<REGISTRY_INFO_SECTIONS.length;i++){
-    if(s.indexOf(REGISTRY_INFO_SECTIONS[i])===0) return REGISTRY_INFO_SECTIONS[i];
+    var section=REGISTRY_INFO_SECTIONS[i];
+    if(s===section || s.indexOf(section+' ')===0) return section;
   }
   return '';
 }
@@ -1698,7 +1699,9 @@ function loadRegistry1948CircularLogo(){
   if(registry1948LogoPromise) return registry1948LogoPromise;
   // /register altında bağıl "logo.png" yolu doğru çalışmaz; burada ana sitenin özgün dosyasını kullan.
   // GitHub Pages'de ise depo içindeki birebir aynı 1948 logosu kullanılır.
-  // Yalnızca Sicil PDF'ye özel yüklenen logo; genel site logosu değişmez.\n  var badgeSource = 'https://kravmagaturk.github.io/international-register/sicil-logo-20261121.jpg';\n  registry1948LogoPromise = loadImageAsDataURL(badgeSource).then(function(source){
+  // Yalnızca Sicil PDF'ye özel yüklenen logo; genel site logosu değişmez.
+  var badgeSource = 'https://kravmagaturk.github.io/international-register/sicil-logo-20261121.jpg';
+  registry1948LogoPromise = loadImageAsDataURL(badgeSource).then(function(source){
     return new Promise(function(resolve,reject){
       var image=new Image();
       image.onload=function(){
@@ -1746,25 +1749,16 @@ function downloadRegistryInfoPDF(record){
     if(qr){ try{ doc.addImage(qr,'PNG',18.0,132.0,34.0,34.0); }catch(e){} }
 
     var perms=getDownloadPermissions(d);
-    var docs=recordDocuments(d).filter(function(x){
-      var section=registryInfoSectionForLevel(x&&x.level);
-      // Instructor artık documents/level kaynağından Kayıt Bilgisi PDF'ye alınmaz.
-      if(section==='Instructor') return false;
-      return section && perms.registrySections.indexOf(section)>=0;
-    });
-    // Kayıt Bilgisi PDF: yalnız yönetici tarafından onaylanan belge/seviye grupları basılır.
     var registryLevels=[];
-    docs.forEach(function(x){
-      normalizeLevelText((x&&x.level)||'').split(/\s*•\s*/).filter(Boolean).forEach(function(level){
+    function addApprovedLevels(value){
+      normalizeLevelText(value).split(/\s*•\s*/).forEach(function(level){
+        var section=registryInfoSectionForLevel(level);
+        if(!section || section==='Instructor' || perms.registrySections.indexOf(section)<0) return;
         if(registryLevels.indexOf(level)===-1) registryLevels.push(level);
       });
-    });
-    if(!registryLevels.length && d.level){
-      var fallbackSection=registryInfoSectionForLevel(d.level);
-      if(fallbackSection && fallbackSection!=='Instructor' && perms.registrySections.indexOf(fallbackSection)>=0){
-        registryLevels=normalizeLevelText(d.level).split(/\s*•\s*/).filter(Boolean);
-      }
     }
+    recordDocuments(d).forEach(function(document){addApprovedLevels(document.level);});
+    if(!registryLevels.length) addApprovedLevels(d.level);
     // Practitioner / Graduate / Expert için sağdaki Kayıt Bilgisi menüsünde seçilen derece kesin kaynaktır.
     ['Practitioner','Graduate','Expert'].forEach(function(section){
       if(perms.registrySections.indexOf(section)<0) return;
@@ -1783,9 +1777,8 @@ function downloadRegistryInfoPDF(record){
     // Diploma/Belge satırı ana belgeleri; Seviye satırı alt seviyeleri gösterir.
     var registryMainLevels=[], registrySubLevels=[];
     registryLevels.forEach(function(level){
-      var m=level.match(/^(.*?)\s+Level\s+(\d+)$/i);
-      var main=m ? m[1].trim() : level;
-      var sub=m ? ('Level '+m[2]) : '';
+      var main=registryInfoSectionForLevel(level);
+      var sub=level.slice(main.length).trim();
       if(main && registryMainLevels.indexOf(main)===-1) registryMainLevels.push(main);
       if(sub && registrySubLevels.indexOf(sub)===-1) registrySubLevels.push(sub);
     });
