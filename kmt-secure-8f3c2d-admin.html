@@ -2165,6 +2165,7 @@ async function loadAllDiplomas() {
                     }
                 });
             }
+            await repairKnownPortraits();
             filterDiplomas();
         } catch (error) {
             console.error('Kayıtlar yüklenemedi:', error);
@@ -2173,6 +2174,25 @@ async function loadAllDiplomas() {
             alert('Kayıtlar yüklenemedi:\n' + (error && error.message ? error.message : String(error)));
         }
     }
+
+// Repair confirmed mismatches and portraits identical to another student's source photo.
+async function repairKnownPortraits(){
+  const owners=new Map();
+  for(const d of diplomaData){if(d.photo){if(!owners.has(d.photo))owners.set(d.photo,new Set());owners.get(d.photo).add(d.registerNo);}}
+  for(const d of diplomaData){
+    if(!d.photo||!d.registerNo||d._firebaseKey!==d.registerNo||d.portraitRepairVersion===1)continue;
+    const portrait=d.webPortrait||d.webPortraitUrl||'';
+    const sourceOwners=owners.get(portrait);
+    const wrong=d.registerNo==='KM2026023' || (sourceOwners&&!sourceOwners.has(d.registerNo));
+    if(!wrong||portrait===d.photo)continue;
+    try{
+      const patch={webPortrait:d.photo,webPortraitUrl:'',portraitRepairVersion:1};
+      await adminFetch('/diplomaData/'+encodeURIComponent(d.registerNo)+'.json',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
+      Object.assign(d,patch);
+      if(d.publicInstructor===true)await syncPublicInstructor(d);
+    }catch(e){console.error('Portrait repair failed',d.registerNo,e);}
+  }
+}
 
 function logout(){
   memberScanOffset=0;memberScanResults=[];
