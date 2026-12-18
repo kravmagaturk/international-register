@@ -760,6 +760,8 @@ function showTab(name){
   if(activeContent) activeContent.classList.add('active');
 }
 var currentWebPortraitData = '';
+var portraitEpoch=0;
+function portraitOwner(){var i=editingIndex>=0?editingIndex:addingDocumentIndex;return i>=0&&diplomaData[i]?diplomaData[i].registerNo:'';}
 function createKmtMasterBackup(){
   if(!currentAdminUser){
     alert('KMT MASTER BACKUP yalnızca yönetici girişi sonrasında kullanılabilir.');
@@ -858,6 +860,7 @@ function createKmtMasterBackup(){
 }
 
 function previewWebPortrait(event){
+  var epoch=++portraitEpoch, owner=portraitOwner();
   var file = event.target.files[0];
   if(!file) return;
   if(file.type && file.type.indexOf('image/') !== 0){
@@ -869,6 +872,7 @@ function previewWebPortrait(event){
   reader.onload = function(e){
     var img = new Image();
     img.onload = function(){
+      if(epoch!==portraitEpoch || owner!==portraitOwner()) return;
       var targetWidth = 600, targetHeight = 800;
       var canvas = document.createElement('canvas');
       canvas.width = targetWidth; canvas.height = targetHeight;
@@ -899,7 +903,7 @@ function previewWebPortrait(event){
       // Yeni kayıtta sicil no henüz oluşmadığı için normal Kaydet akışı kullanılır.
       if(editingIndex >= 0 && diplomaData[editingIndex] && diplomaData[editingIndex].registerNo){
         var target = diplomaData[editingIndex];
-        var updated = Object.assign({}, target, {webPortrait:currentWebPortraitData});
+        var updated = Object.assign({}, target, {webPortrait:currentWebPortraitData,webPortraitUrl:''});
         delete updated._firebaseKey;
         var statusEl=document.getElementById('webPortraitUploadStatus');
         if(statusEl) statusEl.textContent='Görsel sicile otomatik bağlanıyor...';
@@ -908,7 +912,8 @@ function previewWebPortrait(event){
           headers:{'Content-Type':'application/json'},
           body:JSON.stringify(updated)
         }).then(function(){
-          diplomaData[editingIndex]=Object.assign({},updated,{_firebaseKey:target._firebaseKey});
+          var savedIndex=diplomaData.findIndex(function(r){return r.registerNo===target.registerNo;});
+          if(savedIndex>=0) diplomaData[savedIndex]=Object.assign({},updated,{_firebaseKey:target._firebaseKey});
           return syncPublicInstructor(updated);
         }).then(function(){
           if(statusEl) statusEl.textContent='✓ Onaylanan görsel '+target.registerNo+' siciline otomatik bağlandı. Sorgu ekranı ve Kayıt Bilgisi PDF bu görseli kullanır.';
@@ -923,6 +928,7 @@ function previewWebPortrait(event){
   reader.readAsDataURL(file);
 }
 function clearWebPortraitPreview(){
+  ++portraitEpoch;
   currentWebPortraitData='';
   var input=document.getElementById('webPortrait');
   if(input) input.value='';
@@ -2357,6 +2363,7 @@ function hideAddForm(){
 }
 function hideAllForms(){ document.getElementById('add-form').classList.add('hidden'); }
 function clearAddForm(){
+  clearWebPortraitPreview();
   document.getElementById('studentName').readOnly = false;
   document.getElementById('studentName').value='';
   document.getElementById('joinDate').value='';
@@ -2386,6 +2393,7 @@ function updateSubLevels(){
   }
 }
 function editDiploma(index,docIndex){
+  ++portraitEpoch;
   var d=diplomaData[index];if(!d)return;
   restoreRecordFormPosition();
   addingDocumentIndex=-1;
@@ -2418,7 +2426,7 @@ function editDiploma(index,docIndex){
     var status=document.getElementById('studentPhotoUploadStatus');
     if(status){status.textContent='Kayıtlı öğrenci fotoğrafı. Yenisini seçmediğiniz sürece korunur.';status.style.color='#777';}
   }else{clearPhotoPreview();}
-  currentWebPortraitData=d.webPortraitUrl||d.webPortrait||'';
+  currentWebPortraitData=d.webPortrait||d.webPortraitUrl||'';
   if(currentWebPortraitData){
     document.getElementById('webPortraitPreviewImg').src=currentWebPortraitData;
     document.getElementById('webPortraitPreviewBox').classList.remove('hidden');
@@ -2460,8 +2468,8 @@ function syncPublicInstructor(record){
   }
   var publicRecord={
     name:record.studentName || '',
-    photo:record.webPortraitUrl || record.webPortrait || '',
-    webPortrait:record.webPortraitUrl || record.webPortrait || '',
+    photo:record.webPortrait || record.webPortraitUrl || record.photo || '',
+    webPortrait:record.webPortrait || record.webPortraitUrl || record.photo || '',
     webPortraitUrl:record.webPortraitUrl || '',
     joinDate:record.joinDate || '',
     exitDate:record.exitDate || '',
@@ -2554,7 +2562,7 @@ function addDiploma(){
       publicRole:(addingDocumentIndex >= 0 ? (base.publicRole || inferPublicRole(base)) : publicRole),
       publicRoles:(addingDocumentIndex >= 0 ? (base.publicRoles || (base.publicRole ? [base.publicRole] : [])) : publicRoles),
       photo:currentPhotoData || base.photo || '',
-      webPortrait:currentWebPortraitData || base.webPortrait || ''
+      webPortrait:base.webPortrait || ''
     });
     delete record._firebaseKey;
     diplomaData[targetIndex] = Object.assign({}, record, {_firebaseKey:base._firebaseKey});
@@ -2592,7 +2600,7 @@ function addDiploma(){
       publicRoles:publicRoles,
       status:old.status || 'faal',
       downloadPermissions:old.downloadPermissions || {onlineEducation:false,registryInfo:false,documents:[]},
-      webPortraitUrl:old.webPortraitUrl || '',
+      webPortraitUrl:currentWebPortraitData && currentWebPortraitData===old.webPortraitUrl ? old.webPortraitUrl : '',
       previousRegisterNos:Array.isArray(old.previousRegisterNos)?old.previousRegisterNos.slice():[]
     });
     delete record._firebaseKey;
