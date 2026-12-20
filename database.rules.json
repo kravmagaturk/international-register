@@ -21,7 +21,7 @@
       ".write": "auth != null && auth.token.email == 'bulicet@gmail.com'"
     },
     "publicInstructors": {
-      ".read": true,
+      ".read": "auth != null && (auth.token.email == 'bulicet@gmail.com' || auth.token.email == 'kmt-instructor-lookup@kravmaga-diploma.iam.gserviceaccount.com')",
       ".write": "auth != null && auth.token.email == 'bulicet@gmail.com'"
     },
     "securityLogs": {
@@ -31,6 +31,11 @@
     "portraitRequests": {
       ".read": "auth != null && auth.token.email == 'bulicet@gmail.com'",
       ".write": "auth != null && auth.token.email == 'bulicet@gmail.com'"
+    },
+    "kmtLocation": {
+      ".read": true,
+      ".write": "auth != null && auth.token.email == 'bulicet@gmail.com' && auth.token.email_verified == true && newData.exists()",
+      ".validate": "newData.isString() && newData.val().length <= 2048 && (newData.val().beginsWith('https://maps.app.goo.gl/') || newData.val().beginsWith('https://www.google.com/maps/') || newData.val().beginsWith('https://maps.google.com/'))"
     }
   }
 }
