@@ -1,6 +1,6 @@
 // KMT Admin route | security audit | 2026-11-18
 // Only Google/Firebase signed ID tokens are accepted; no client-provided identity is trusted.
-const ADMIN_SOURCE = "https://raw.githubusercontent.com/kravmagaturk/international-register/9cc5f07b99eee23b656986dc4a263d398d3b4f2f/kmt-secure-8f3c2d-admin.html";
+const ADMIN_SOURCE = "https://raw.githubusercontent.com/kravmagaturk/international-register/1f73dc9b3670d613a7e67d18f76298593502d8fb/kmt-secure-8f3c2d-admin.html";
 const PROJECT_ID = "kravmaga-diploma";
 const ADMIN_EMAIL = "bulicet@gmail.com";
 const AUDIT_RETENTION_SECONDS = 90 * 24 * 60 * 60;
