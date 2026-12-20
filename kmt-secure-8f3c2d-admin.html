@@ -260,6 +260,20 @@ body:after{content:"KRAV MAGA TÜRK";position:fixed;right:3vw;top:66%;font-size:
           </div>
         </details>
         <div class="admin-top-actions">
+          <details id="kmt-location-menu" class="admin-top-menu" ontoggle="if(this.open)loadKmtLocation()">
+            <summary>QR Konum Yönetimi</summary>
+            <div class="admin-main-menu">
+              <div class="form-group" style="margin:0">
+              <label for="kmt-location-url">Google Maps konum adresi</label>
+              <input type="url" id="kmt-location-url" placeholder="https://maps.app.goo.gl/..." autocomplete="off" maxlength="2048">
+              </div>
+              <p style="font-size:12px">Sabit QR: <a style="color:#fff" href="https://kravmaga.com.tr/konum" target="_blank" rel="noopener">kravmaga.com.tr/konum</a></p>
+              <button type="button" class="btn btn-small" onclick="downloadKmtLocationCard()">Sabit QR Kartviziti İndir</button>
+              <button type="button" class="btn btn-small" id="kmt-location-save" onclick="saveKmtLocation()">Konum Adresini Güncelle</button>
+              <p id="kmt-location-status" role="status" aria-live="polite" style="font-size:13px;overflow-wrap:anywhere"></p>
+            </div>
+          </details>
+
           <button class="btn btn-small" id="btn-new-record" onclick="showAddForm()">Yeni Öğrenci Kaydı</button>
           <details id="admin-actions-menu" class="admin-top-menu">
             <summary>⚙ Sistem İşlemleri</summary>
@@ -3469,6 +3483,31 @@ applyStaticLanguage();
   var regParam = urlParams.get('reg');
   if(regParam && searchInput){ searchInput.value = regParam; searchDiploma(); }
 });
+
+// KMT QR location: isolated from student records.
+const KMT_DEFAULT_LOCATION='https://maps.app.goo.gl/JGuWRXKbBbQj8AdS6?g_st=ac';
+function validKmtLocation(value){
+  try { const u=new URL(value); return value.length<=2048 && u.protocol==='https:' && !u.username && !u.password && !u.port && (u.hostname==='maps.app.goo.gl'||u.hostname==='maps.google.com'||(u.hostname==='www.google.com'&&u.pathname.startsWith('/maps/'))) && u.pathname.length>1; } catch(e){return false;}
+}
+async function loadKmtLocation(){
+  if(!currentAdminUser)return;
+  const status=document.getElementById('kmt-location-status'), input=document.getElementById('kmt-location-url');
+  status.textContent='Konum okunuyor…';
+  try{const res=await adminFetch('/kmtLocation.json',{cache:'no-store'});const value=await res.json();input.value=value||KMT_DEFAULT_LOCATION;status.textContent=value?'Güncel konum hazır.':'İlk konumu kaydetmek için Güncelle düğmesine basın.';}catch(e){status.textContent='Konum okunamadı: '+e.message;}
+}
+async function saveKmtLocation(){
+  if(!currentAdminUser)return;
+  const input=document.getElementById('kmt-location-url'), status=document.getElementById('kmt-location-status'), btn=document.getElementById('kmt-location-save');
+  const value=input.value.trim();
+  if(!validKmtLocation(value)){status.textContent='Geçerli bir HTTPS Google Maps bağlantısı girin.';return;}
+  btn.disabled=true; status.textContent='Kaydediliyor…';
+  try{await adminFetch('/kmtLocation.json',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)}); const res=await adminFetch('/kmtLocation.json',{cache:'no-store'});if(await res.json()!==value)throw Error('Doğrulama başarısız');status.textContent='Konum kaydedildi. Sabit QR değişmedi.';}catch(e){status.textContent='Konum kaydedilemedi: '+e.message;}finally{btn.disabled=false;}
+}
+async function downloadKmtLocationCard(){
+  const status=document.getElementById('kmt-location-status');
+  try{const r=await fetch('https://kravmaga.com.tr/assets/KMT_QR_Konum_Kartvizit_1996.jpg',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const b=await r.blob();if(!b.type.startsWith('image/jpeg'))throw Error('JPEG bulunamadı');const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download='KMT_QR_Konum_Kartvizit_1996.jpg';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);}catch(e){status.textContent='Kartvizit indirilemedi: '+e.message;}
+}
+
 </script>
 </body>
 </html>
